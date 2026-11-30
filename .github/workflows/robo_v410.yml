@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main   # pega o main de AGORA (código e estado.json mais novos), não a foto da hora em que a rodada foi encomendada
       - name: Encomenda a próxima rodada (fica na fila e começa assim que esta terminar)
         env:
           GH_TOKEN: ${{ github.token }}
