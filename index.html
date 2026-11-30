@@ -215,10 +215,12 @@ function vigiaPosicoes(){ for (const p of Object.values(S.pos)) if (!M[p.mint]) 
 // preço ao vivo (Jupiter, até 50 por vez)
 async function precos(){
   vigiaPosicoes();
-  const ks = Object.keys(M).concat(Object.keys(S.pos).filter(m => !M[m])).slice(0, 50); if (!ks.length) return;
-  const r = await fetch('https://lite-api.jup.ag/price/v3?ids=' + ks.join(',')); if (!r.ok) return;
-  const j = await r.json();
-  for (const [m, x] of Object.entries(j || {})) { const w = M[m]; if (w && x && x.usdPrice) { w.p = x.usdPrice; w.tP = Date.now(); w.hiVivo = Math.max(w.hiVivo || 0, x.usdPrice); } }
+  const ks = [...new Set(Object.keys(S.pos).concat(Object.keys(M)))]; if (!ks.length) return;
+  for (let i = 0; i < ks.length; i += 50) {   // a Jupiter aceita até 50 por consulta
+    const r = await fetch('https://lite-api.jup.ag/price/v3?ids=' + ks.slice(i, i + 50).join(',')); if (!r.ok) continue;
+    const j = await r.json();
+    for (const [m, x] of Object.entries(j || {})) { const w = M[m]; if (w && x && x.usdPrice) { w.p = x.usdPrice; w.tP = Date.now(); w.hiVivo = Math.max(w.hiVivo || 0, x.usdPrice); } }
+  }
 }
 // máxima de 24 h: velas de 1 h do GeckoTerminal (pool principal da moeda)
 let geckoLivre = 0;
@@ -491,8 +493,14 @@ function aplicaSim(){
   if (!S.simAuto && SIM.banca > 0) simBanca(SIM.banca);
 }
 async function puxarNuvem(){
-  try { const r = await fetch(URL_ESTADO + '?t=' + Date.now(), { cache:'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json(); if (!d.estado) throw new Error('sem estado');
+  try {
+    // busca por dois caminhos e fica com o mais novo: o "raw" às vezes devolve cópia velha (cache de alguns minutos)
+    const via = async u => { try { const r = await fetch(u, { cache:'no-store', headers: u.includes('api.github') ? { Accept:'application/vnd.github.raw' } : {} }); if (!r.ok) return null; const j = await r.json(); return j && j.estado ? j : null; } catch(e) { return null; } };
+    const usaApi = (!window._apiPausa || Date.now() > window._apiPausa) && (!window._apiUlt || Date.now() - window._apiUlt > 110000); if (usaApi) window._apiUlt = Date.now();   // API no máx. 1 vez a cada 2 min (limite grátis 60/h)
+    const [d1, d2] = await Promise.all([via(URL_ESTADO + '?t=' + Date.now()), usaApi ? via('https://api.github.com/repos/paulocesarcastro66-bot/robo-queda-nuvem/contents/estado.json?ref=main&t=' + Date.now()) : null]);
+    if (usaApi && !d2) window._apiPausa = Date.now() + 15 * 60000;   // API sem resposta (limite de 60/h): usa só o raw por 15 min
+    const d = [d1, d2].filter(Boolean).sort((a, b) => (b.atualizado || 0) - (a.atualizado || 0))[0];
+    if (!d) throw new Error('sem resposta da nuvem');
     S = d.estado; S.cfg = Object.assign({}, PADRAO, S.cfg || {}); atualizadoNuvem = d.atualizado || 0; falhaNuvem = '';
     lotesNuvem = [S.cfg.parte1, S.cfg.parte2, S.cfg.parte3, S.cfg.parte4]; bancaNuvem = S.solInicial;
     for (const k of Object.keys(M)) delete M[k]; Object.assign(M, d.vigia || {});
@@ -584,11 +592,12 @@ function desenha(){
     h += `</table>`; }
   // ---------------- VIGIADAS ----------------
   h += `<div class="sec">👀 MOEDAS VIGIADAS — ${Object.keys(M).length} <span class="sub" style="font-weight:400">(${c.idadeMinDias}+ dias · MC ${fmtU(c.mcMin)}–${fmtU(c.mcMax)} · liquidez ${fmtU(c.liqMin)}+ · ${c.exigeProjeto ? 'com site/X/telegram' : 'qualquer'} · partes ${partesCfg.map(x => x.toFixed(2)).join(' / ')} SOL a −${quedasCfg.join('% / −')}% da máxima de 24 h · alvo +${c.alvo}% sobre o investido)</span></div>`;
-  const ord = Object.values(M).filter(w => w.p && w.hi24 && w.passa).map(w => ({ w, q:(w.p / hiAtual(w) - 1) * 100 })).sort((a, b) => a.q - b.q).slice(0, 25);
+  const ord = Object.values(M).filter(w => w.p && (w.passa || S.pos[w.mint])).map(w => ({ w, q: hiAtual(w) ? (w.p / hiAtual(w) - 1) * 100 : 0 })).sort((a, b) => a.q - b.q);   // todas as vigiadas, com preço ao vivo
   if (!ord.length) h += `<div class="vazio">Carregando a máxima de 24 h das moedas (uma a cada ~7 s)…</div>`;
   ord.forEach(({ w, q }) => { const perto = q <= -c.queda1 * 0.75, prog = Math.min(100, Math.max(0, -q / c.queda1 * 100));
     h += `<div class="lin"><span><b>${w.s}</b>${links(w.mint)} <span class="sub">${w.idade.toFixed(0)} dias · MC ${fmtU(w.mcap)} · liq ${fmtU(w.liq)} · ${[w.site ? 'site' : '', w.x ? 'X' : '', w.tg ? 'telegram' : ''].filter(Boolean).join(' ')}</span></span>
-      <span class="sub" style="min-width:220px;color:${perto ? COR.aviso : COR.neutro}">${q.toFixed(0)}% da máxima 24 h${S.pos[w.mint] ? ' · em posição' : ''}<div class="barra"><i style="width:${prog}%;background:${perto ? COR.aviso : '#374151'}"></i></div></span></div>`; });
+      <span class="sub" style="min-width:420px;text-align:right"><b style="color:#f8fafc;font-size:13px">${fmtP(w.p)}</b> <span class="sub">agora (${w.tP ? Math.max(0, Math.round((Date.now() - w.tP) / 1000)) + ' s' : '—'})</span> · máx 24 h ${hiAtual(w) ? fmtP(hiAtual(w)) : 'carregando'} · sinal em ${hiAtual(w) ? fmtP(hiAtual(w) * (1 - c.queda1 / 100)) : '—'}${(S.sinais || {})[w.mint] ? ` · <b style="color:${COR.aviso}">compra em ${fmtP(S.sinais[w.mint].px * (1 - c.esperaSinal / 100))}</b>` : ''}</span>
+      <span class="sub" style="min-width:200px;color:${perto ? COR.aviso : COR.neutro}">${hiAtual(w) ? q.toFixed(0) + '% da máxima 24 h' : 'máxima carregando'}${S.pos[w.mint] ? ' · em posição' : ''}<div class="barra"><i style="width:${prog}%;background:${perto ? COR.aviso : '#374151'}"></i></div></span></div>`; });
   if (c.esperaSinal > 0) { const SN = Object.entries(S.sinais || {});   // v4.10
     h += `<div class="sec">⏳ SINAIS ESPERANDO CAIR MAIS ${c.esperaSinal}% — ${SN.length}</div>`;
     if (!SN.length) h += `<div class="vazio">Nenhum sinal esperando.</div>`;
