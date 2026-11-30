@@ -140,7 +140,7 @@ async function buscarMoedas(){
     const passa = idade >= c.idadeMinDias && t.mcap >= c.mcMin && t.mcap <= c.mcMax && (t.liquidity || 0) >= c.liqMin && (!c.exigeProjeto || proj);
     const m = M[t.id];
     if (m) { Object.assign(m, { mcap:t.mcap, liq:t.liquidity || 0, idade, passa }); continue; }
-    if (!passa || Object.keys(M).length >= 40) continue;
+    if (!passa || Object.keys(M).length >= 80) continue;   // 30/11: vigia até 80 moedas (antes 40) — cabe nos limites grátis da Jupiter e do GeckoTerminal
     M[t.id] = { mint:t.id, s:t.symbol || '?', mcap:t.mcap, liq:t.liquidity || 0, idade, site:!!t.website, x:!!t.twitter, tg:!!t.telegram, passa, dec:t.decimals, p:0, tP:0 };
     DEC[t.id] = t.decimals; novos++;
   }
@@ -150,10 +150,14 @@ function vigiaPosicoes(){ for (const p of Object.values(S.pos)) if (!M[p.mint]) 
 // preço ao vivo (Jupiter, até 50 por vez)
 async function precos(){
   vigiaPosicoes();
-  const ks = Object.keys(M).concat(Object.keys(S.pos).filter(m => !M[m])).slice(0, 50); if (!ks.length) return;
-  const r = await fetch('https://lite-api.jup.ag/price/v3?ids=' + ks.join(',')); if (!r.ok) return;
-  const j = await r.json();
-  for (const [m, x] of Object.entries(j || {})) { const w = M[m]; if (w && x && x.usdPrice) { w.p = x.usdPrice; w.tP = Date.now(); w.hiVivo = Math.max(w.hiVivo || 0, x.usdPrice); } }
+  // posições abertas primeiro; a Jupiter aceita até 50 moedas por consulta, então vai em lotes de 50
+  const ks = [...new Set(Object.keys(S.pos).concat(Object.keys(M)))]; if (!ks.length) return;
+  for (let i = 0; i < ks.length; i += 50) {
+    if (i) await espera(600);
+    const r = await fetch('https://lite-api.jup.ag/price/v3?ids=' + ks.slice(i, i + 50).join(',')); if (!r.ok) continue;
+    const j = await r.json();
+    for (const [m, x] of Object.entries(j || {})) { const w = M[m]; if (w && x && x.usdPrice) { w.p = x.usdPrice; w.tP = Date.now(); w.hiVivo = Math.max(w.hiVivo || 0, x.usdPrice); } }
+  }
 }
 // máxima de 24 h: velas de 1 h do GeckoTerminal (pool principal da moeda)
 let geckoLivre = 0;
