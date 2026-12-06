@@ -58,7 +58,7 @@
 <div id="topo">
   <div><b>📉 Robô Queda com Projeto — PAPEL — NUVEM (calendário + simulador)</b> <span class="sub">(estilo da carteira BxVqJP · simulação: não usa carteira nem dinheiro)</span><br>
     <span id="status" class="sub">iniciando…</span></div>
-  <div><button id="bCal">📆 Calendário</button> <button id="bExp">⬇ Exportar JSON</button></div>
+  <div><button id="bV412" onclick="trocaVersao('v412')">ATUAL v4.12</button> <button id="bV416" onclick="trocaVersao('v416')">ATUALIZADO v4.16</button> &nbsp; <button id="bCal">📆 Calendário</button> <button id="bExp">⬇ Exportar JSON</button></div>
 </div>
 <div id="sim">
   <b>🧪 SIMULADOR</b>
@@ -390,7 +390,15 @@ function viraDia(){ const hoje = new Date().toDateString(); if (S.diaAtual === h
   S.dias.unshift({ dia:new Date(S.diaAtual).toLocaleDateString('pt-BR'), ...r, brl:SOLBRL ? +(r.res * SOLBRL).toFixed(2) : null }); S.diaAtual = hoje; salvar(); }
 
 // ---------------- PAINEL: lê o robô da nuvem e aplica a simulação daqui ----------------
-const URL_ESTADO = 'https://raw.githubusercontent.com/paulocesarcastro66-bot/robo-queda-nuvem/main/estado.json';
+// v4.16: o mesmo robô roda de duas formas — ATUAL (v4.12, estado.json) e ATUALIZADO (v4.16, estado-v416.json); o botão escolhe qual mostrar
+let VERSAO = (() => { try { return localStorage.getItem('painelVersao') === 'v416' ? 'v416' : 'v412'; } catch(e) { return 'v412'; } })();
+const ARQV = () => VERSAO === 'v416' ? 'estado-v416.json' : 'estado.json';
+const NOMEV = () => VERSAO === 'v416' ? 'ATUALIZADO v4.16 (reforço +10% · sai +15% sobre tudo ou +1% · stop −20% na 3ª)' : 'ATUAL v4.12';
+function trocaVersao(v){ if (v === VERSAO) return; VERSAO = v; try { localStorage.setItem('painelVersao', v); } catch(e) {} atualizadoNuvem = 0; botoesVersao(); cicloPainel(); }
+function botoesVersao(){ const a = document.getElementById('bV412'), b = document.getElementById('bV416'); if (!a) return;
+  a.style.background = VERSAO === 'v412' ? '#2563eb' : ''; a.style.color = VERSAO === 'v412' ? '#fff' : '';
+  b.style.background = VERSAO === 'v416' ? '#2563eb' : ''; b.style.color = VERSAO === 'v416' ? '#fff' : ''; }
+const URL_ESTADO_BASE = 'https://raw.githubusercontent.com/paulocesarcastro66-bot/robo-queda-nuvem/main/';
 let atualizadoNuvem = 0, falhaNuvem = '', ocupadoLaco = false, lotesNuvem = null, bancaNuvem = null;
 const SIM = (() => { try { return JSON.parse(localStorage.getItem('painelSim') || '{}'); } catch(e) { return {}; } })();
 function guardaSim(){ try { localStorage.setItem('painelSim', JSON.stringify(SIM)); } catch(e) {} }
@@ -497,7 +505,7 @@ async function puxarNuvem(){
     // busca por dois caminhos e fica com o mais novo: o "raw" às vezes devolve cópia velha (cache de alguns minutos)
     const via = async u => { try { const r = await fetch(u, { cache:'no-store', headers: u.includes('api.github') ? { Accept:'application/vnd.github.raw' } : {} }); if (!r.ok) return null; const j = await r.json(); return j && j.estado ? j : null; } catch(e) { return null; } };
     const usaApi = (!window._apiPausa || Date.now() > window._apiPausa) && (!window._apiUlt || Date.now() - window._apiUlt > 110000); if (usaApi) window._apiUlt = Date.now();   // API no máx. 1 vez a cada 2 min (limite grátis 60/h)
-    const [d1, d2] = await Promise.all([via(URL_ESTADO + '?t=' + Date.now()), usaApi ? via('https://api.github.com/repos/paulocesarcastro66-bot/robo-queda-nuvem/contents/estado.json?ref=main&t=' + Date.now()) : null]);
+    const [d1, d2] = await Promise.all([via(URL_ESTADO_BASE + ARQV() + '?t=' + Date.now()), usaApi ? via('https://api.github.com/repos/paulocesarcastro66-bot/robo-queda-nuvem/contents/' + ARQV() + '?ref=main&t=' + Date.now()) : null]);
     if (usaApi && !d2) window._apiPausa = Date.now() + 15 * 60000;   // API sem resposta (limite de 60/h): usa só o raw por 15 min
     const d = [d1, d2].filter(Boolean).sort((a, b) => (b.atualizado || 0) - (a.atualizado || 0))[0];
     if (!d) throw new Error('sem resposta da nuvem');
@@ -514,8 +522,8 @@ async function cicloPainel(){ if (ocupadoLaco) return; ocupadoLaco = true;
   finally { ocupadoLaco = false; desenha(); desenhaCal(); mostraSim(''); marcarNuvem(); } }
 function marcarNuvem(){ const min = atualizadoNuvem ? (Date.now() - atualizadoNuvem) / 60000 : null;
   const cor = min == null ? COR.aviso : min > 20 ? COR.aviso : COR.info;
-  document.getElementById('status').innerHTML = `<span style="color:${cor}">☁ robô na nuvem</span> · estado salvo ${min == null ? '—' : 'há ' + min.toFixed(0) + ' min (' + hora(atualizadoNuvem) + ')'}${min != null && min > 20 ? ' · <b>atrasado</b> (o GitHub pode estar trocando de rodada)' : ''}${falhaNuvem ? ' · falha ao ler: ' + falhaNuvem : ''} · SOL ${SOLBRL ? fmtR(SOLBRL) : '—'} · teste desde ${S.inicio ? hora(S.inicio) : '—'}${lotesNuvem ? ' · lotes reais do robô: ' + lotesNuvem.map(x => x.toFixed(3)).join(' / ') + ' SOL, banca ' + (bancaNuvem || 0).toFixed(2) + ' SOL' : ''} · atualiza a cada 1 min${MODO === 'sim' ? ` · <b style="color:${COR.aviso}">MOSTRANDO SIMULADO (esperar ${REG.espera}%${REG.vol > 0 ? ', volume a partir da ' + REG.vol + 'ª' : ''}): fechadas e abertas refeitas pelas velas — o real continua guardado (botão Real)</b>` : ''}`; botoesModo(); }
-setTimeout(() => { cicloPainel(); setInterval(cicloPainel, 60000); }, 50);
+  document.getElementById('status').innerHTML = `<span style="color:${cor}">☁ robô na nuvem — <b>${NOMEV()}</b></span> · estado salvo ${min == null ? '—' : 'há ' + min.toFixed(0) + ' min (' + hora(atualizadoNuvem) + ')'}${min != null && min > 20 ? ' · <b>atrasado</b> (o GitHub pode estar trocando de rodada)' : ''}${falhaNuvem ? ' · falha ao ler: ' + falhaNuvem : ''} · SOL ${SOLBRL ? fmtR(SOLBRL) : '—'} · teste desde ${S.inicio ? hora(S.inicio) : '—'}${lotesNuvem ? ' · lotes reais do robô: ' + lotesNuvem.map(x => x.toFixed(3)).join(' / ') + ' SOL, banca ' + (bancaNuvem || 0).toFixed(2) + ' SOL' : ''} · atualiza a cada 1 min${MODO === 'sim' ? ` · <b style="color:${COR.aviso}">MOSTRANDO SIMULADO (esperar ${REG.espera}%${REG.vol > 0 ? ', volume a partir da ' + REG.vol + 'ª' : ''}): fechadas e abertas refeitas pelas velas — o real continua guardado (botão Real)</b>` : ''}`; botoesModo(); }
+setTimeout(() => { botoesVersao(); cicloPainel(); setInterval(cicloPainel, 60000); }, 50);
 
 // ---------------- tela ----------------
 function desenha(){
@@ -557,14 +565,16 @@ function desenha(){
     h += `<table class="tb"><tr><th>Moeda</th><th>Entradas (quanto entrou em cada parte)</th><th class="n">Investido</th><th class="n">1ª entrada</th><th class="n">Preço médio</th><th class="n">Agora</th><th class="n">Resultado (R$)</th><th>♻ Recuperação (próxima parte)</th><th class="n">Tempo</th></tr>`;
     P.forEach(p => { const w = M[p.mint] || {}, hrs = (Date.now() - p.t0) / 3600000, n = p.partes.length, pct = p.pct || 0;
       const tags = partesCfg.map((sol, k) => { const x = p.partes[k]; return x ? `<span class="tag ok">${k + 1}ª ${x.sol.toFixed(3)} SOL · ${fmtP(x.pPago)} · ${x.quedaPct.toFixed(0)}%</span>` : `<span class="tag esp">${k + 1}ª ${sol.toFixed(3)} SOL em −${quedasCfg[k]}%</span>`; }).join('');
+      const tagsR = p.reforco ? `<span class="tag" style="background:#7c2d12;color:#ffedd5">reforço ${p.reforco.sol.toFixed(3)} SOL · ${fmtP(p.reforco.pPago)} · em +${(p.reforco.pctNaHora || 0).toFixed(0)}%</span>` : '';
       const px1 = p.partes[0] ? p.partes[0].pPago : p.medio, mudouMedio = px1 ? (p.medio / px1 - 1) * 100 : 0;
       let rec;
-      if (n >= 4) rec = `<span class="sub">todas as 4 partes usadas</span>`;
+      if (p.reforco) rec = `<span class="rec">reforço feito</span><br><span class="sub">sai com +${S.cfg.alvo}% sobre tudo (${fmtP(p.reforco.alvoSolTok * SOLUSD)}) ou com +${S.cfg.protRef != null ? S.cfg.protRef : 1}% se voltar</span>`;
+      else if (n >= 4) rec = `<span class="sub">todas as 4 partes usadas</span>`;
       else { const alvoP = p.hiRef * (1 - quedasCfg[n] / 100), falta = w.p ? (alvoP / w.p - 1) * 100 : null;
         const tokNovo = partesCfg[n] * SOLUSD / alvoP, medioNovo = (p.custo * SOLUSD + partesCfg[n] * SOLUSD) / (p.tok + tokNovo);
         rec = `<span class="rec">${n + 1}ª parte: ${partesCfg[n].toFixed(2)} SOL</span> a ${fmtP(alvoP)} (−${quedasCfg[n]}% da máx.)<br><span class="sub">${falta != null ? 'falta ' + falta.toFixed(1) + '% · ' : ''}médio iria de ${fmtP(p.medio)} → ${fmtP(medioNovo)} (${((medioNovo / p.medio - 1) * 100).toFixed(1)}%)</span>`; }
       h += `<tr><td><b>${p.s}</b><br>${links(p.mint)}<br><span class="sub">MC ${w.mcap ? fmtU(w.mcap) : '—'}</span></td>
-        <td>${tags}</td>
+        <td>${tags}${tagsR}</td>
         <td class="n"><b>${p.custo.toFixed(2)} SOL</b><br><span class="sub">${n} de 4 partes</span></td>
         <td class="n">${fmtP(px1)}</td>
         <td class="n"><b>${fmtP(p.medio)}</b>${n > 1 ? `<br><span class="sub">${mudouMedio.toFixed(1)}% vs 1ª</span>` : ''}</td>
@@ -579,7 +589,7 @@ function desenha(){
   else {
     h += `<table class="tb"><tr><th>Moeda</th><th>Entradas</th><th class="n">Investido</th><th class="n">1ª entrada</th><th class="n">Preço médio</th><th class="n">Saída</th><th class="n">Resultado (R$)</th><th class="n">Abriu → Fechou</th><th>Motivo</th></tr>`;
     H.slice(0, 60).forEach(x => { const px1 = x.partes && x.partes[0] ? x.partes[0].pPago : x.medio;
-      const tags = (x.partes || []).map((y, k) => `<span class="tag ok">${k + 1}ª ${y.sol.toFixed(3)} SOL · ${fmtP(y.pPago)}</span>`).join('');
+      const tags = (x.partes || []).map((y, k) => `<span class="tag ok">${k + 1}ª ${y.sol.toFixed(3)} SOL · ${fmtP(y.pPago)}</span>`).join('') + (x.reforco ? `<span class="tag" style="background:#7c2d12;color:#ffedd5">reforço ${x.reforco.sol.toFixed(3)} SOL · ${fmtP(x.reforco.pPago)}</span>` : '');
       h += `<tr><td><b>${x.s}</b><br>${links(x.mint)}</td><td>${tags}</td><td class="n">${x.custo.toFixed(2)} SOL</td><td class="n">${fmtP(px1)}</td><td class="n"><b>${fmtP(x.medio)}</b></td><td class="n">${fmtP(x.pSaida)}</td>
         <td class="n" style="color:${corDir(x.res)}"><b>${x.res >= 0 ? '▲ +' : '▼ '}${x.pct.toFixed(1)}%</b>${SOLBRL || x.brl != null ? `<br><b style="font-size:14px">${sg(x.res)}${fmtR(x.brl != null ? x.brl : x.res * SOLBRL)}</b>` : ''}<br><span class="sub">${sg(x.res)}${x.res.toFixed(3)} SOL</span></td>
         <td class="n">${hora(x.t0)}<br>${hora(x.t1)} <span class="sub">(${x.horas.toFixed(1)} h)</span></td><td>${x.motivo}</td></tr>`; });
@@ -671,12 +681,12 @@ function escalaPartes(r){
   if (!(r > 0) || Math.abs(r - 1) < 1e-9) return;
   const f = taxaFixa();
   for (const p of Object.values(S.pos)) { const n = p.partes.length;
-    p.partes.forEach(x => { x.sol *= r; });
+    p.partes.forEach(x => { x.sol *= r; }); if (p.reforco) p.reforco.sol *= r;
     p.tok *= r; p.raw = Math.floor(p.raw * r);
     p.custo = (p.custo - n * f) * r + n * f;
     if (p.valor != null) { p.valor = (p.valor + f) * r - f; p.pct = (p.valor / p.custo - 1) * 100; } }
   for (const h of S.hist) { const n = (h.partes || []).length, resV = h.res;
-    (h.partes || []).forEach(x => { x.sol *= r; });
+    (h.partes || []).forEach(x => { x.sol *= r; }); if (h.reforco) h.reforco.sol *= r;
     h.custo = (h.custo - n * f) * r + n * f; h.venda = (h.venda + f) * r - f; h.res = h.venda - h.custo; h.pct = (h.venda / h.custo - 1) * 100;
     if (h.brl != null && resV) h.brl = +(h.brl * h.res / resV).toFixed(2); }
   refazSaldo(); refazDias(); refazDrawdown();
